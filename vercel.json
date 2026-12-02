@@ -1,7 +1,0 @@
-{
-  "buildCommand": "",
-  "outputDirectory": "public",
-  "functions": {
-    "api/read.js": { "maxDuration": 15 }
-  }
-}
