@@ -61,7 +61,10 @@ async function load(url) {
   stop();
   try {
     const r = await fetch("/api/read?url=" + encodeURIComponent(url));
-    const d = await r.json();
+    const text = await r.text();
+    let d;
+    try { d = JSON.parse(text); }
+    catch { throw new Error(`Server error (${r.status}). Please try again or try another link.`); }
     if (d.error) throw new Error(d.error);
     document.title = d.title + " · Reader";
     const meta = [d.byline, d.siteName].filter(Boolean).join(" · ");

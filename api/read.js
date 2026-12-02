@@ -1,7 +1,7 @@
 // GET /api/read?url=<article-url>
 // Fetches the page and extracts the main readable article (Mozilla Readability).
 // Runs as a Vercel serverless function; server.js reuses it for local dev.
-const { JSDOM } = require("jsdom");
+const { parseHTML } = require("linkedom");
 const { Readability } = require("@mozilla/readability");
 
 async function extract(url) {
@@ -18,12 +18,17 @@ async function extract(url) {
   if (!res.ok) throw new Error(`Site responded with ${res.status}`);
   const html = await res.text();
 
-  const dom = new JSDOM(html, { url: res.url });
-  const article = new Readability(dom.window.document).parse();
+  const { document } = parseHTML(html);
+  // Make relative links/images absolute so they work on our page
+  document.querySelectorAll("a[href], img[src]").forEach((el) => {
+    const attr = el.hasAttribute("href") ? "href" : "src";
+    try { el.setAttribute(attr, new URL(el.getAttribute(attr), res.url).href); } catch {}
+  });
+  const article = new Readability(document).parse();
   if (!article || !article.content) throw new Error("Couldn't find readable content on that page");
 
   // Strip anything script-like that could survive extraction
-  const clean = new JSDOM(article.content).window.document;
+  const clean = parseHTML(`<!doctype html><html><body>${article.content}</body></html>`).document;
   clean.querySelectorAll("script,style,iframe,object,embed,form").forEach((n) => n.remove());
   clean.querySelectorAll("*").forEach((el) => {
     [...el.attributes].forEach((a) => {

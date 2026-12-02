@@ -12,9 +12,9 @@
   "license": "ISC",
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
-    "jsdom": "^31.0.1"
+    "linkedom": "^0.18.15"
   },
   "engines": {
-    "node": ">=18"
+    "node": "22.x"
   }
 }
