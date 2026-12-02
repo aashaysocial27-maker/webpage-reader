@@ -2,7 +2,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { extract } = require("./lib/extract");
+const readHandler = require("./api/read");
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, "public");
@@ -14,16 +14,11 @@ http
     const reqUrl = new URL(req.url, `http://${req.headers.host}`);
 
     if (reqUrl.pathname === "/api/read") {
-      const target = reqUrl.searchParams.get("url");
-      res.setHeader("Content-Type", "application/json");
-      try {
-        if (!target) throw new Error("Missing ?url=");
-        res.end(JSON.stringify(await extract(target)));
-      } catch (e) {
-        res.statusCode = 400;
-        res.end(JSON.stringify({ error: e.message }));
-      }
-      return;
+      // Give the Vercel-style handler the req.query / res.status / res.send it expects
+      req.query = Object.fromEntries(reqUrl.searchParams);
+      res.status = (code) => ((res.statusCode = code), res);
+      res.send = (body) => res.end(body);
+      return readHandler(req, res);
     }
 
     const file = path.join(PUBLIC, reqUrl.pathname === "/" ? "index.html" : reqUrl.pathname);
