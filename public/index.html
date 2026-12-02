@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Reader</title>
+<style>
+  :root { --bg:#faf7f0; --fg:#2b2b2b; --muted:#777; --accent:#b4572d; --hl:#fde9b8; --card:#fff; --size:20px; }
+  [data-theme="dark"] { --bg:#1b1b1d; --fg:#e4e2dc; --muted:#999; --accent:#e58a5c; --hl:#4a3d1c; --card:#242427; }
+  [data-theme="sepia"] { --bg:#f4ecd8; --fg:#5b4636; --muted:#8a7560; --hl:#ecd9a6; --card:#f8f1e0; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:Georgia, "Iowan Old Style", serif; transition:background .2s,color .2s; }
+  header { position:sticky; top:0; background:var(--bg); border-bottom:1px solid #8883; padding:12px 16px; z-index:5; }
+  form { display:flex; gap:8px; max-width:760px; margin:0 auto; }
+  input[type=url] { flex:1; min-width:0; padding:10px 12px; font-size:16px; border:1px solid #8886; border-radius:8px; background:var(--card); color:var(--fg); }
+  button { padding:10px 14px; font-size:15px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; font-family:system-ui,sans-serif; }
+  button.ghost { background:transparent; color:var(--fg); border:1px solid #8886; }
+  .bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:760px; margin:10px auto 0; font-family:system-ui,sans-serif; font-size:14px; }
+  .bar[hidden] { display:none; }
+  .bar label { display:flex; align-items:center; gap:4px; color:var(--muted); }
+  .bar select, .bar input[type=range] { max-width:140px; }
+  main { max-width:700px; margin:0 auto; padding:24px 16px 120px; font-size:var(--size); line-height:1.7; }
+  main h1 { line-height:1.25; margin-bottom:6px; }
+  .meta { color:var(--muted); font-family:system-ui,sans-serif; font-size:14px; margin-bottom:28px; }
+  .meta a { color:var(--muted); }
+  article img, article video, article figure { max-width:100%; height:auto; }
+  article pre { overflow-x:auto; font-size:.8em; }
+  article a { color:var(--accent); }
+  .reading { background:var(--hl); border-radius:4px; box-shadow:0 0 0 6px var(--hl); }
+  .msg { color:var(--muted); text-align:center; font-family:system-ui,sans-serif; margin-top:60px; }
+  .err { color:#c0392b; }
+</style>
+</head>
+<body>
+<header>
+  <form id="f">
+    <input type="url" id="url" placeholder="Paste an article URL…" required />
+    <button>Read</button>
+  </form>
+  <div class="bar" id="bar" hidden>
+    <button type="button" id="play">▶ Read aloud</button>
+    <button type="button" class="ghost" id="stop">■ Stop</button>
+    <label>Voice <select id="voice"></select></label>
+    <label>Speed <input type="range" id="rate" min="0.6" max="2" step="0.1" value="1" /></label>
+    <button type="button" class="ghost" id="smaller">A−</button>
+    <button type="button" class="ghost" id="bigger">A+</button>
+    <button type="button" class="ghost" id="theme">Theme</button>
+  </div>
+</header>
+
+<main id="out"><p class="msg">Paste a link above to open it in reader mode.<br/>Tip: click any paragraph to start reading aloud from there.</p></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const synth = window.speechSynthesis;
+let blocks = [], idx = 0, playing = false, paused = false;
+
+// ---- Load article ----
+async function load(url) {
+  $("out").innerHTML = '<p class="msg">Loading…</p>';
+  stop();
+  try {
+    const r = await fetch("/api/read?url=" + encodeURIComponent(url));
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    document.title = d.title + " · Reader";
+    const meta = [d.byline, d.siteName].filter(Boolean).join(" · ");
+    $("out").innerHTML = `<h1></h1><div class="meta">${meta ? "<span></span> · " : ""}<a target="_blank" rel="noopener">Original</a></div><article>${d.content}</article>`;
+    $("out").querySelector("h1").textContent = d.title;
+    if (meta) $("out").querySelector(".meta span").textContent = meta;
+    $("out").querySelector(".meta a").href = d.url;
+    collectBlocks();
+    $("bar").hidden = false;
+    history.replaceState(null, "", "?url=" + encodeURIComponent(url));
+  } catch (e) {
+    $("out").innerHTML = `<p class="msg err"></p>`;
+    $("out").firstChild.textContent = "Error: " + e.message;
+  }
+}
+
+function collectBlocks() {
+  const sel = "h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,pre";
+  blocks = [...$("out").querySelectorAll(sel)]
+    .filter((el) => !el.querySelector(sel) && el.textContent.trim());
+  blocks.forEach((el, i) => {
+    el.style.cursor = "pointer";
+    el.onclick = (e) => { if (e.target.closest("a")) return; playFrom(i); };
+  });
+}
+
+// ---- Text to speech ----
+function loadVoices() {
+  const voices = synth.getVoices();
+  const saved = localStorage.getItem("voice");
+  $("voice").innerHTML = "";
+  voices.forEach((v) => {
+    const o = new Option(`${v.name} (${v.lang})`, v.name);
+    if (v.name === saved || (!saved && v.default)) o.selected = true;
+    $("voice").add(o);
+  });
+}
+if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+
+function speak() {
+  blocks.forEach((b) => b.classList.remove("reading"));
+  if (idx >= blocks.length) return stop();
+  const el = blocks[idx];
+  el.classList.add("reading");
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  const u = new SpeechSynthesisUtterance(el.textContent.trim());
+  const v = synth.getVoices().find((v) => v.name === $("voice").value);
+  if (v) u.voice = v;
+  u.rate = +$("rate").value;
+  u.onend = () => { if (playing && !paused) { idx++; speak(); } };
+  synth.speak(u);
+}
+
+function playFrom(i) {
+  if (!synth) return alert("Your browser doesn't support read-aloud.");
+  synth.cancel(); idx = i; playing = true; paused = false;
+  $("play").textContent = "❚❚ Pause";
+  setTimeout(speak, 50);
+}
+
+function stop() {
+  playing = false; paused = false;
+  synth && synth.cancel();
+  blocks.forEach((b) => b.classList.remove("reading"));
+  $("play").textContent = "▶ Read aloud";
+}
+
+$("play").onclick = () => {
+  if (!playing) return playFrom(idx < blocks.length ? idx : 0);
+  if (!paused) { paused = true; synth.pause(); $("play").textContent = "▶ Resume"; }
+  else { paused = false; synth.resume(); $("play").textContent = "❚❚ Pause"; }
+};
+$("stop").onclick = () => { stop(); idx = 0; };
+$("voice").onchange = () => { localStorage.setItem("voice", $("voice").value); if (playing) playFrom(idx); };
+$("rate").onchange = () => { if (playing) playFrom(idx); };
+
+// ---- Display settings ----
+let size = +(localStorage.getItem("size") || 20);
+const themes = ["light", "sepia", "dark"];
+let theme = localStorage.getItem("theme") || "light";
+function applyDisplay() {
+  document.documentElement.style.setProperty("--size", size + "px");
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem("size", size); localStorage.setItem("theme", theme);
+}
+$("smaller").onclick = () => { size = Math.max(14, size - 2); applyDisplay(); };
+$("bigger").onclick = () => { size = Math.min(32, size + 2); applyDisplay(); };
+$("theme").onclick = () => { theme = themes[(themes.indexOf(theme) + 1) % themes.length]; applyDisplay(); };
+applyDisplay();
+
+// ---- Wire up ----
+$("f").onsubmit = (e) => { e.preventDefault(); load($("url").value.trim()); };
+const start = new URLSearchParams(location.search).get("url");
+if (start) { $("url").value = start; load(start); }
+</script>
+</body>
+</html>
